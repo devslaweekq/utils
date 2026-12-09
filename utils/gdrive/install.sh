@@ -5,7 +5,7 @@ set -e
 
 # Default configuration values
 DEFAULT_NAME="gdrive"
-DEFAULT_PATH="/mnt/d/.gdrive"
+DEFAULT_PATH="~/.gdrive"
 USER_NAME=$(whoami)
 
 echo "=================================================="
