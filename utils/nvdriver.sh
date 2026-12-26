@@ -10,14 +10,46 @@ sudo apt install -y \
   linux-headers-"$(uname -r)"
 # If your kernel was built with Clang/LLVM, also install: clang lld llvm
 
+# Step 1b — Stock NVIDIA driver branch (nvdriver supports 580 / 615 / 620 / 621 only)
+nv_userspace_version() {
+  local lib
+  lib="$(readlink -f /usr/lib/x86_64-linux-gnu/libcuda.so.1 2>/dev/null)" && [ -e "$lib" ] || lib=""
+  printf '%s' "${lib##*.so.}"
+}
+NV_VER="$(nv_userspace_version)"
+if ! [[ "$NV_VER" =~ ^(580|615|620|621)\. ]]; then
+  echo "Stock NVIDIA userspace '${NV_VER:-not installed}' is not supported by nvdriver; switching to the 580 branch."
+  # Package names are for Ubuntu 26.04. apt swaps the old stack by itself:
+  # the 580 packages conflict with their 595 twins.
+  # 580.196.07 ships its own GSP blob; 580.178.04 is the release the module looks for by default.
+  if ! sudo apt install nvidia-driver-580-open nvidia-firmware-580-580.178.04; then
+    echo "ERROR: apt could not install the 580 driver (see its output above)." >&2
+    exit 1
+  fi
+  NV_VER="$(nv_userspace_version)"
+  if ! [[ "$NV_VER" =~ ^(580|615|620|621)\. ]]; then
+    echo "ERROR: stock NVIDIA userspace is still '${NV_VER:-not installed}' (was the apt change confirmed?)." >&2
+    exit 1
+  fi
+  sudo apt autoremove
+  echo "Stock NVIDIA userspace is now $NV_VER. Reboot, check 'nvidia-smi', then rerun this script."
+  exit 0
+fi
+echo "Stock NVIDIA userspace: $NV_VER"
+
 # Step 2 — Install Rust (rustup)
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source "$HOME/.cargo/env"
 
 # Everything below must run inside the repo dir
-cd ~
-git clone https://github.com/nvdriver/nvdriver.git
-cd nvdriver
+cd ~ || exit 1
+# First run clones the repo; reruns fast-forward the existing clone
+if [ -d nvdriver/.git ]; then
+  git -C nvdriver pull --ff-only
+else
+  git clone https://github.com/nvdriver/nvdriver.git
+fi
+cd nvdriver || exit 1
 
 # rustup downloads the pinned toolchain from rust-toolchain.toml automatically
 rustc --version
@@ -47,7 +79,10 @@ python3 tools/install_preflight.py
 # ~/nvdriver sources (Step 2), so fetch it by direct link and run it from the repo.
 if echo "$SB_STATE" | grep -q "SecureBoot enabled"; then
   # --- Step 3, Secure Boot ON: make sure a MOK is enrolled (Ubuntu/Debian) ---
-  if sudo mokutil --test-key /var/lib/shim-signed/mok/MOK.der >/dev/null 2>&1; then
+  # Decide by the message, not the exit code: upstream install.sh warns that
+  # mokutil exits non-zero when the key IS already enrolled.
+  MOK_TEST="$(sudo mokutil --test-key /var/lib/shim-signed/mok/MOK.der 2>&1 || true)"
+  if grep -q "is already enrolled" <<<"$MOK_TEST"; then
     echo "MOK is already enrolled — skipping enrollment"
   else
     # First-time enrollment: create the key and queue it for MokManager
