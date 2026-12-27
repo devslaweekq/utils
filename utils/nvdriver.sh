@@ -130,6 +130,10 @@ for h in /sys/class/hwmon/hwmon*; do
     echo "$h: temp=$(($(cat "$h/temp1_input")/1000))C gpc=$(cat "$h/gpc_clock_mhz")MHz mem=$(cat "$h/mem_clock_mhz")MHz"
 done
 
+# sudo apt-mark hold $(dpkg -l | awk '/^ii/ && /nvidia|libnvidia/ {print $2}')
+# apt-mark showhold
+# sudo apt-mark unhold $(apt-mark showhold | grep -E 'nvidia|libnvidia')
+
 # Rolling Back / Uninstalling (return to stock nvidia / nouveau)
 # Manual rollback (NOT executed by a normal run, so it cannot wipe a fresh install):
 # curl -fsSL "$NVDRIVER_RAW/uninstall.sh" -o /tmp/nvdriver-uninstall.sh && sudo bash /tmp/nvdriver-uninstall.sh
