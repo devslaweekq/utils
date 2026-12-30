@@ -54,5 +54,5 @@ for f in /etc/apt/sources.list.d/*.sources; do
   grep -E '^[[:space:]]*Suites:' "$f" \
     | sed 's/^[[:space:]]*Suites:[[:space:]]*//' \
     | tr -d '\r' \
-    | paste -sd ' ' - || echo "(нет Suites)"
+    | paste -sd ' ' - || echo "(no Suites)"
 done

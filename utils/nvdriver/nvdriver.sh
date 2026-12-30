@@ -76,7 +76,8 @@ python3 tools/install_preflight.py
 # fi
 
 # A bare `curl | bash` will not work here: install.sh builds the modules from the
-# ~/nvdriver sources (Step 2), so fetch it by direct link and run it from the repo.
+# ~/nvdriver sources (Step 2), so run it from the repo checkout. With Secure Boot
+# OFF there is nothing to enroll and install.sh skips signing by itself.
 if echo "$SB_STATE" | grep -q "SecureBoot enabled"; then
   # --- Step 3, Secure Boot ON: make sure a MOK is enrolled (Ubuntu/Debian) ---
   # Decide by the message, not the exit code: upstream install.sh warns that
@@ -95,34 +96,69 @@ if echo "$SB_STATE" | grep -q "SecureBoot enabled"; then
     exit 0
   fi
   # --- Step 4, Secure Boot ON: install.sh signs the modules with the enrolled MOK itself ---
-  ./install.sh
-  # curl -fsSL "$NVDRIVER_RAW/install.sh" -o install.sh
-  # bash install.sh
-else
-  # --- Steps 3+4, Secure Boot OFF: nothing to enroll, plain install without signing ---
-  ./install.sh
-  # curl -fsSL "$NVDRIVER_RAW/install.sh" -o install.sh
-  # bash install.sh
 fi
+
+# Workaround for nvdriver/nvdriver#5093 (master since #5049, 2026-12-30): install.sh
+# builds but does not install nvidia_rs_dma_retention.ko, while nvidia_rs.ko imports
+# nvdriver_pci_{recover_claim,drain_dma,reap_claim_dma,release_claim} from it, so its
+# own `modprobe nvidia_rs` fails with "Unknown symbol". Pre-install the module; the
+# depmod inside install.sh then resolves the dependency and loads both. Harmless
+# again once the issue is fixed upstream (the copy is skipped when the file exists).
+DMA_RET_KO="/lib/modules/$(uname -r)/updates/nvdriver/nvidia_rs_dma_retention.ko"
+if [ -f kernel-open/nvidia_rs_dma_retention.ko ] && [ ! -f "$DMA_RET_KO" ]; then
+  if echo "$SB_STATE" | grep -q "SecureBoot enabled"; then
+    sudo /lib/modules/"$(uname -r)"/build/scripts/sign-file sha256 \
+      /var/lib/shim-signed/mok/MOK.priv /var/lib/shim-signed/mok/MOK.der \
+      kernel-open/nvidia_rs_dma_retention.ko
+  fi
+  sudo install -d -m 0755 "$(dirname "$DMA_RET_KO")"
+  sudo install -m 0644 kernel-open/nvidia_rs_dma_retention.ko "$DMA_RET_KO"
+  echo "note: pre-installed nvidia_rs_dma_retention.ko (upstream install.sh misses it, nvdriver/nvdriver#5093)"
+fi
+
+# --- Step 4: build, install and reload (install.sh signs under Secure Boot) ---
+./install.sh || {
+  echo "ERROR: ./install.sh failed; the kernel log names the reason:" >&2
+  echo "       sudo dmesg | grep -iE 'nvidia_rs|Unknown symbol' | tail -n 30" >&2
+  exit 1
+}
 
 # Default install is TRIAL mode (loads for the current boot only).
 # To make nvidia_rs the permanent display driver (blacklists stock nvidia*):
 #   AUTOLOAD=1 ./install.sh
+# After a reboot the machine is back on stock nvidia; to run and verify the trial
+# again from a TTY use the companion script next to this file: ./nvdriver-trial.sh
+# (start | status | restore).
 
 # Step 5 — Rebuild Initramfs, Reboot & Verify
 # Needed for AUTOLOAD=1 (blacklist must take effect in early boot); harmless in trial mode
 sudo update-initramfs -u
-# If stock nvidia.ko already initialized the GPU this boot, reboot once first:
-# sudo reboot
+# Trial mode (AUTOLOAD=0) writes no blacklist, so a reboot brings the stock driver
+# back. nvidia_rs can only take the GPU in a boot where stock nvidia was unloaded:
+# free the GPU first (see the note at the namespace launcher below).
 
 # Verify the running driver
 lsmod | grep nvidia_rs
-dmesg | grep -i nvidia_rs | tail -n 30
+# dmesg needs sudo here: kernel.dmesg_restrict=1 hides the log from plain users,
+# which is exactly where the insert error (e.g. "Unknown symbol ...") is named
+sudo dmesg | grep -i nvidia_rs | tail -n 30
 # When stock nvidia.ko is unloaded, run NVML/CUDA clients via the namespace launcher
 # (find your BDF with: lspci -D | grep -i nvidia):
-sudo python3 tools/rmapi_namespace_launcher.py \
-  --gpu-node 0=/dev/nvidia-rs-rmapi-gpu0 \
-  --bdf 0=0000:01:00.0 -- nvidia-smi
+if [ ! -c /dev/nvidia-rs-rmapi-ctl ]; then
+  echo "note: /dev/nvidia-rs-rmapi-ctl does not exist — nvidia_rs did not load;"
+  echo "      the reason is in the kernel log: sudo dmesg | grep -i nvidia_rs | tail -n 30"
+elif [ ! -c /dev/nvidia-rs-rmapi-gpu0 ]; then
+  echo "note: nvidia_rs is loaded but has not taken the GPU (/dev/nvidia-rs-rmapi-gpu0 missing):"
+  echo "      stock nvidia still owns the card while its holders are alive (sudo lsof /dev/nvidia*)."
+  echo "      On a desktop the holder is the session itself (gnome-shell holds /dev/nvidia-modeset),"
+  echo "      so log out, switch to a TTY (Ctrl+Alt+F3) and from there:"
+  echo "      sudo systemctl stop gdm3 && sudo pkill -f nvidia-persistenced"
+  echo "      sudo rmmod nvidia_uvm nvidia_drm nvidia_modeset nvidia && ./nvdriver.sh"
+else
+  sudo python3 tools/rmapi_namespace_launcher.py \
+    --gpu-node 0=/dev/nvidia-rs-rmapi-gpu0 \
+    --bdf 0=0000:01:00.0 -- nvidia-smi
+fi
 
 # Check native Linux hwmon telemetry (works even without nvidia-smi):
 for h in /sys/class/hwmon/hwmon*; do
