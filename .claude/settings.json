@@ -1,19 +1,15 @@
 {
-    "permissions": {
-        "allow": [
-            "Edit(*)",
-            "Write(*)",
-            "Read(*)",
-            "Bash(git *)",
-            "Bash(ls *)",
-            "Bash(cat *)",
-            "Bash(grep *)",
-            "Bash(find *)",
-            "Bash(chmod *)",
-            "Bash(mkdir *)"
-        ],
-        "defaultMode": "acceptEdits",
-        "deny": ["Bash(git commit *)", "Bash(git push *)"]
-    },
-    "viewMode": "focus"
+  "permissions": {
+    "allow": [
+      "Bash(git *)",
+      "Bash(ls *)",
+      "Bash(cat *)",
+      "Bash(grep *)",
+      "Bash(find *)",
+      "Bash(chmod *)",
+      "Bash(mkdir *)"
+    ],
+    "deny": ["Bash(git commit *)", "Bash(git push *)"]
+  },
+  "viewMode": "focus"
 }
